@@ -23,3 +23,8 @@ cookies.txt
 npm-debug.log*
 .DS_Store
 Thumbs.db
+
+# a stray db created by running a server module with no DATABASE_URL
+server/*.db
+server/*.db-wal
+server/*.db-shm
