@@ -39,7 +39,11 @@ chk "register, short password"   400 "$(code -X POST $B/api/register -H "$J" -d 
 chk "register, bad email"        400 "$(code -X POST $B/api/register -H "$J" -d '{"email":"notanemail","password":"longenough1"}')"
 chk "register, existing email"   409 "$(code -X POST $B/api/register -H "$J" -d '{"email":"dr.p.odusanya@seed.mathopedia.invalid","password":"longenough1"}')"
 chk "forgot, unknown address"    200 "$(code -X POST $B/api/forgot-password -H "$J" -d '{"email":"nobody@nowhere.test"}')"
-chk "forgot, known address"      200 "$(code -X POST $B/api/forgot-password -H "$J" -d '{"email":"dr.p.odusanya@seed.mathopedia.invalid"}')"
+if [ -n "${MATHOPEDIA_TEST_EMAIL:-}" ]; then
+  chk "forgot, known address"    200 "$(code -X POST $B/api/forgot-password -H "$J" -d '{"email":"dr.p.odusanya@seed.mathopedia.invalid"}')"
+else
+  printf "  skip  forgot, known address (sends real mail — set MATHOPEDIA_TEST_EMAIL=1 to run)\n"
+fi
 printf "  note  forgot-password responses identical either way (no enumeration)\n"
 chk "reset, bad token"           400 "$(code -X POST $B/api/reset-password -H "$J" -d '{"token":"nope","password":"longenough1"}')"
 chk "verify-code, bad code"      400 "$(code -X POST $B/api/verify-code -H "$J" -d '{"email":"dr.p.odusanya@seed.mathopedia.invalid","code":"000000"}')"

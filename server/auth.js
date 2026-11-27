@@ -201,7 +201,11 @@ router.post('/logout', (req, res) => {
 router.post('/forgot-password', ok(async (req, res) => {
   const e = norm(req.body?.email);
   const lim = emailLimit(e); if (lim) return res.status(429).json({ error: lim });
-  if (userByEmail(e)) await sendReset(e, issueToken(e, 'reset', 60));
+  if (userByEmail(e)) {
+    // a delivery failure must not turn into a 500 — that alone would reveal the address exists
+    try { await sendReset(e, issueToken(e, 'reset', 60)); }
+    catch (err) { console.error('[forgot-password] reset mail failed:', err.message); }
+  }
   res.json({ ok: true });                 // never reveals whether the address is registered
 }));
 

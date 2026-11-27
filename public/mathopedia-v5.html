@@ -2522,7 +2522,7 @@ html[data-unavailable] body > *:not(.srv-down){ display:none !important }
               <li>One account per person — do not share login credentials.</li>
               <li>You must be at least 18 years old to register.</li>
               <li><b>Reader</b> — browse, search, bookmark, discuss, flag, cite, take quizzes and track learning. Active immediately.</li>
-              <li><b>Contributor</b> — requires a scholar application with evidence of a Master's, doctorate or equivalent, verified by an administrator.</li>
+              <li><b>Contributor</b> — requires a scholar application documenting a Master's, doctorate or equivalent, verified by an administrator.</li>
               <li><b>Reviewer</b> — requires a scholar application, declared fields of expertise and a conflict-of-interest declaration.</li>
               <li>Administrator accounts are never publicly registered.</li>
               <li>Registering sends a confirmation email. The address must be confirmed before the account can sign in.</li>
@@ -2605,7 +2605,7 @@ html[data-unavailable] body > *:not(.srv-down){ display:none !important }
       </section>
 
       <section class="apply-sec">
-        <h3>Required evidence</h3>
+        <h3>Academic credentials</h3>
         <div class="form-block">
           <label>Academic credential or certificate</label>
           <div class="upload-row">
@@ -2639,7 +2639,7 @@ html[data-unavailable] body > *:not(.srv-down){ display:none !important }
           <label class="exp-opt"><input type="checkbox" id="ap-pub-conf"> Conference publications</label>
           <label class="exp-opt"><input type="checkbox" id="ap-pub-other"> Other scholarly work</label>
         </div>
-        <div class="form-block" style="margin-top:10px;"><label>Links or evidence</label>
+        <div class="form-block" style="margin-top:10px;"><label>Links to published work</label>
           <textarea id="ap-pub-links" placeholder="One per line — DOIs, arXiv identifiers, repository links…"></textarea></div>
       </section>
 
@@ -10479,7 +10479,7 @@ window.renderAdmin = function(){
             const found = EXPERTISE_AREAS.find(x => x[0] === k);
             return `<span class="exp-tag">${found ? found[1] : k}</span>`;
           }).join(' ')}</div>
-          <div class="wide"><span class="l">Credential evidence</span>${a.credentialFile ? `<span class="mono">${a.credentialFile}</span>` : ''}${a.credentialLink ? ` <span class="mono">${a.credentialLink}</span>` : ''}${!a.credentialFile && !a.credentialLink ? '—' : ''}</div>
+          <div class="wide"><span class="l">Credential</span>${a.credentialFile ? `<span class="mono">${a.credentialFile}</span>` : ''}${a.credentialLink ? ` <span class="mono">${a.credentialLink}</span>` : ''}${!a.credentialFile && !a.credentialLink ? '—' : ''}</div>
           ${profiles.length ? `<div class="wide"><span class="l">Research profiles</span>${profiles.map(([k, v]) => `<span class="mono">${k}: ${v}</span>`).join(' · ')}</div>` : ''}
           ${pubs ? `<div class="wide"><span class="l">Publications</span>${pubs}${a.publications.links ? ` — <span class="fine">${a.publications.links.split('\\n')[0]}</span>` : ''}</div>` : ''}
         </div>
@@ -10859,9 +10859,18 @@ window.topNavGo = i => TOPNAV2[i] && TOPNAV2[i].act();
 const _renderNav = window.renderNav;
 window.renderNav = function(){
   _renderNav();
-  el('header-nav').innerHTML = TOPNAV2.map((n, i) =>
-    `<a class="navlink ${activeView === n.key ? 'active' : ''}" onclick="topNavGo(${i})"><span class="full">${n.label}</span></a>`
-  ).join('');
+  /* TOPNAV2 is the public set; the role-gated items (Write, Review Queue,
+     Admin Console) still come from NAV_ITEMS, or signing in would change
+     nothing in the header */
+  const gated = NAV_ITEMS.filter(n =>
+    !n.hidden && !TOPNAV2.some(t => t.key === n.key) && navAllowed(n));
+  el('header-nav').innerHTML =
+    TOPNAV2.map((n, i) =>
+      `<a class="navlink ${activeView === n.key ? 'active' : ''}" onclick="topNavGo(${i})"><span class="full">${n.label}</span></a>`
+    ).join('') +
+    gated.map(n =>
+      `<a class="navlink ${activeView === n.key ? 'active' : ''}" onclick="showView('${n.key}')"><span class="full">${n.label}</span></a>`
+    ).join('');
 };
 
 /* a quiet line under the hero CTA, from live data */
