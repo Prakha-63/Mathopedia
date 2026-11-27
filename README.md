@@ -93,7 +93,7 @@ template.
 | `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASSWORD` | for email | Verification and password-reset messages |
 | `SMTP_FROM` | no | Defaults to `SMTP_USER` |
 | `GOOGLE_CLIENT_ID` `GOOGLE_CLIENT_SECRET` | for Google | Google sign-in; the button is hidden when unset |
-| `COOKIE_SECURE` | no | Set to `1` only when served over HTTPS |
+| `COOKIE_SECURE` | no | Overrides the cookie `Secure` flag. Unset, it follows `APP_URL`: on over `https:`, off otherwise — so a hosted deployment usually needs no such variable |
 
 The server prints a warning at startup for each capability that is not
 configured, and `/api/config` tells the page which controls to show — it never
@@ -225,7 +225,7 @@ What the code does today:
 - Errors are logged server-side; clients get a generic message.
 
 **Before this could face the internet**, at minimum: serve over HTTPS and set
-`COOKIE_SECURE=1`; set a real `SESSION_SECRET`; move rate limiting to
-per-IP as well as per-identifier; add CSRF tokens for cookie-authenticated
+a real `SESSION_SECRET` — an `https` `APP_URL` already turns the cookie
+`Secure` flag on; move rate limiting to per-IP as well as per-identifier; add CSRF tokens for cookie-authenticated
 state changes; review the admin console's exposure of email addresses and IPs;
 and replace the demo accounts. None of that is done — this is a local project.

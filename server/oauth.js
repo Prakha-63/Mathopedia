@@ -1,7 +1,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { one, run, now } from './db.js';
-import { startSession } from './auth.js';
+import { startSession, cookieSecure } from './auth.js';
 import { audit } from './audit.js';
 
 /* Google sign-in via the server-side authorization-code flow.
@@ -25,7 +25,7 @@ router.get('/google', (req, res) => {
      attacker could complete someone else's sign-in */
   const state = crypto.randomBytes(16).toString('base64url');
   res.cookie(STATE_COOKIE, state, { httpOnly: true, sameSite: 'lax',
-    secure: process.env.COOKIE_SECURE === '1', maxAge: 10 * 60e3, path: '/' });
+    secure: cookieSecure, maxAge: 10 * 60e3, path: '/' });
 
   const u = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   u.searchParams.set('client_id', process.env.GOOGLE_CLIENT_ID);

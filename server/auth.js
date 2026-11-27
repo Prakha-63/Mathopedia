@@ -86,12 +86,19 @@ function checkCode(email, code, purpose) {
 const COOKIE = 'mathopedia_sid';
 const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
+/* Secure cookies follow the scheme the site is actually served over, so a host
+   that gives us an https APP_URL needs no COOKIE_SECURE variable at all.
+   COOKIE_SECURE still wins when set, for a proxy that terminates TLS upstream. */
+export const cookieSecure = process.env.COOKIE_SECURE !== undefined
+  ? process.env.COOKIE_SECURE === '1'
+  : /^https:/i.test(process.env.APP_URL || '');
+
 export function startSession(res, userId) {
   const raw = crypto.randomBytes(32).toString('base64url');
   run('INSERT INTO sessions (token_hash,user_id,expires_at) VALUES (?,?,?)',
       sha(raw + SECRET), userId, now() + 7 * 864e5);
   res.cookie(COOKIE, raw, { httpOnly: true, sameSite: 'lax',
-    secure: process.env.COOKIE_SECURE === '1', maxAge: 7 * 864e5, path: '/' });
+    secure: cookieSecure, maxAge: 7 * 864e5, path: '/' });
 }
 function endSession(req, res) {
   const raw = req.cookies[COOKIE];
