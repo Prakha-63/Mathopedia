@@ -239,3 +239,34 @@ router.post('/:id/review', requireRole('reviewer', 'admin'), ok((req, res) => {
   res.json({ id: a.id, status: d.status, reviewer, authorNotified: told });
 }));
 
+
+/* ---------------------------------------------------------------- delete
+   Administrators only, and irreversible: revision history, reference links,
+   comments and flags cascade away with the article.
+
+   ?concept=1 also removes the concept, but only when no other article is
+   attached to it. Filing an article is what creates a concept, so one filed
+   by mistake leaves a concept nobody asked for; a concept other articles
+   still use is never touched, whatever the query string says. */
+router.delete('/:id', requireRole('admin'), ok((req, res) => {
+  const a = one('SELECT * FROM articles WHERE id = ?', req.params.id);
+  if (!a) return res.status(404).json({ error: 'No such article.' });
+
+  const siblings = a.concept_id
+    ? one('SELECT COUNT(*) AS c FROM articles WHERE concept_id = ? AND id <> ?', a.concept_id, a.id).c
+    : 0;
+  const dropConcept = req.query.concept === '1' && !!a.concept_id && siblings === 0;
+
+  tx(() => {
+    run('DELETE FROM articles WHERE id = ?', a.id);
+    indexArticle(a.id);                 // the row is gone, so this only unindexes
+    if (dropConcept) {
+      run('DELETE FROM concepts WHERE id = ?', a.concept_id);
+      indexConcept(a.concept_id);
+    }
+  });
+
+  audit(req, 'article_delete', a.id,
+        `${a.title} [${a.status}]${dropConcept ? ` — concept ${a.concept_id} removed with it` : ''}`);
+  res.json({ ok: true, deletedConcept: dropConcept ? a.concept_id : null });
+}));

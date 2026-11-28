@@ -297,6 +297,7 @@ footer .fine{ font-family:var(--ui); font-size:11.5px; color:var(--ink-faint); l
 .cite-panel pre{ white-space:pre-wrap; font-family:var(--mono); font-size:12px; background:var(--card); border:1px solid var(--rule); border-radius:var(--radius); padding:11px 13px; margin:8px 0 0; color:var(--ink-soft) }
 .cite-actions{ display:flex; gap:8px; flex-wrap:wrap; margin-top:14px }
 .review-panel{ background:var(--seal-soft); border:1px solid var(--seal); border-radius:var(--radius); padding:20px; margin-bottom:28px }
+.review-panel.admin-danger{ background:var(--danger-soft); border-color:var(--danger) }
 .review-panel h3{ font-family:var(--ui); font-size:11px; font-weight:600; letter-spacing:0.08em; text-transform:uppercase; color:var(--seal-deep); margin:0 0 12px }
 .review-actions{ display:flex; gap:8px; flex-wrap:wrap; margin-top:12px }
 
@@ -3445,8 +3446,7 @@ function randomArticle(){
    ============================================================ */
 function renderReviewPanel(a){
   const holder=document.getElementById('review-panel-holder');
-  if(isRole('reviewer','admin') && a.status==='under_review'){
-    holder.innerHTML = `
+  const review = (isRole('reviewer','admin') && a.status==='under_review') ? `
       <div class="review-panel">
         <h3>Reviewer action required</h3>
         <div class="form-block"><label>Reviewer comment (required for revision requests or rejection)</label><textarea id="review-comment" placeholder="e.g. Please add a worked example after the derivation."></textarea></div>
@@ -3455,11 +3455,47 @@ function renderReviewPanel(a){
           <button class="btn outline" onclick="reviewAction('${a.id}','revise')">Request Revision</button>
           <button class="btn danger" onclick="reviewAction('${a.id}','reject')">Reject</button>
         </div>
-      </div>`;
-  } else {
-    holder.innerHTML='';
-  }
+      </div>` : '';
+  /* Removal is an administrator's job and sits apart from the review
+     decisions, which is why it is its own panel rather than a fourth button
+     beside Approve and Reject. */
+  const admin = isRole('admin') ? `
+      <div class="review-panel admin-danger">
+        <h3>Administrator</h3>
+        <p class="fine">Deleting an article also removes its revision history, reference links, comments and flags. It cannot be undone.</p>
+        <div class="review-actions">
+          <button class="btn danger" onclick="deleteArticle('${a.id}')">Delete this article</button>
+        </div>
+      </div>` : '';
+  holder.innerHTML = review + admin;
 }
+window.deleteArticle = async function(id){
+  const a = findArticle(id);
+  if(!a) return;
+  if(!confirm(`Delete "${a.title}" permanently?
+
+Its revision history, references, comments and flags go with it. This cannot be undone.`)) return;
+
+  /* A concept exists because an article was filed against it, so one filed by
+     mistake leaves a concept behind. Offer to take it only when nothing else
+     uses it — and let the server make the same check before it acts. */
+  const cid = a.conceptId;
+  const orphan = cid && ARTICLES.filter(x => x.conceptId === cid).length === 1;
+  const c = orphan ? findConcept(cid) : null;
+  const alsoConcept = !!c && confirm(`Also delete the concept "${c.name}"?
+
+No other article is attached to it.`);
+
+  try{
+    const r = await fetch(`/api/articles/${encodeURIComponent(id)}${alsoConcept ? '?concept=1' : ''}`,
+                          { method:'DELETE', credentials:'include' });
+    const d = await r.json().catch(() => ({}));
+    if(!r.ok) throw new Error(d.error || 'Could not delete that article.');
+    toast(`Deleted "${a.title}".${d.deletedConcept ? ' The concept went with it.' : ''}`);
+    setTimeout(() => location.reload(), 700);   // the page is rendered from a server-injected bootstrap
+  }catch(e){ toast(e.message); }
+};
+
 function reviewAction(id, action){
   const a=findArticle(id);
   const comment=(document.getElementById('review-comment')||{value:''}).value.trim();
@@ -9481,11 +9517,12 @@ const _renderReviewPanel = window.renderReviewPanel;
 window.renderReviewPanel = function(a){
   _renderReviewPanel(a);
   const holder = el('review-panel-holder');
-  if(!holder || !holder.textContent.trim()) return;
+  const panel = holder && holder.querySelector('.review-panel:not(.admin-danger)');
+  if(!panel) return;                 // admin-only panel, or nothing at all
   const cid = a.conceptId || a.id;
   const v = verificationOf(cid);
   const owner = ASSIGNMENTS[a.id];
-  holder.querySelector('.review-panel').insertAdjacentHTML('afterbegin', `
+  panel.insertAdjacentHTML('afterbegin', `
     <div class="rev-claim-line">
       ${owner ? `<span class="claim-tag ${owner===currentUser().name?'mine':''}">Assigned to ${owner}</span>`
               : `<button class="btn outline small" onclick="claimReview('${a.id}'); openArticle('${a.id}')">Claim this submission</button>`}
