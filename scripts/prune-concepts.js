@@ -4,12 +4,14 @@
    the app deletes one — so a slip of the hand leaves rows only the database
    can remove. This is that removal, and nothing more.
 
-   It reports and exits unless --apply is given, it never touches a concept an
-   article still points at, and it clears the matching search index rows so the
-   deleted names stop appearing in results.
+   It reports and exits unless --apply is given, and it clears the matching
+   search index rows so the deleted names stop appearing in results.
 
      node --experimental-sqlite scripts/prune-concepts.js --name "ABCDE"
      node --experimental-sqlite scripts/prune-concepts.js --name "ABCDE" --apply
+
+   A concept carrying an article is left alone unless --with-articles says to
+   take the article too. A published article is never deleted either way.
 
    --keep <id> picks the survivor; without it the oldest row wins.
    --db <path> overrides DATABASE_URL.
@@ -56,17 +58,34 @@ if (!matches.some(m => m.id === keep)) {
   process.exit(2);
 }
 
-const attached = new Set(db.prepare(
-  'SELECT DISTINCT concept_id AS id FROM articles WHERE concept_id IS NOT NULL').all().map(r => r.id));
+/* Filing an article is what creates a concept, so a repeated submission
+   leaves both. Articles are only removed when --with-articles says so, and a
+   published one is never removed: that is somebody's reviewed work, whatever
+   its concept is called. */
+const withArticles = process.argv.includes('--with-articles');
+const articlesFor = id => db.prepare(
+  'SELECT id, title, status FROM articles WHERE concept_id = ?').all(id);
 
-const doomed = matches.filter(m => m.id !== keep && !attached.has(m.id));
-const spared = matches.filter(m => m.id !== keep && attached.has(m.id));
+const doomed = [], spared = [];
+for (const m of matches) {
+  if (m.id === keep) continue;
+  const arts = articlesFor(m.id);
+  const published = arts.filter(a => a.status === 'reviewed');
+  if (published.length) spared.push({ ...m, arts, why: `published article: ${published.map(a => a.title).join(', ')}` });
+  else if (arts.length && !withArticles) spared.push({ ...m, arts, why: `${arts.length} article(s) — pass --with-articles` });
+  else doomed.push({ ...m, arts });
+}
 
+const articleCount = doomed.reduce((n, d) => n + d.arts.length, 0);
 console.log(`  found     ${matches.length} concepts named ${JSON.stringify(name)}`);
 console.log(`  keeping   ${keep}`);
-console.log(`  deleting  ${doomed.length}${doomed.length ? ' — ' + doomed.map(d => d.id).join(', ') : ''}`);
-if (spared.length)
-  console.log(`  skipping  ${spared.length} with an article attached — ${spared.map(d => d.id).join(', ')}`);
+console.log(`  deleting  ${doomed.length} concept(s)${articleCount ? ` and ${articleCount} article(s) with them` : ''}`);
+for (const d of doomed)
+  console.log(`              ${d.id}${d.arts.length ? '  → ' + d.arts.map(a => `"${a.title}" [${a.status}]`).join(', ') : ''}`);
+if (spared.length) {
+  console.log(`  skipping  ${spared.length}`);
+  for (const s of spared) console.log(`              ${s.id}  — ${s.why}`);
+}
 
 if (!apply) {
   console.log('\n  Dry run. Re-run with --apply to delete.');
@@ -75,10 +94,18 @@ if (!apply) {
 }
 
 const delConcept = db.prepare('DELETE FROM concepts WHERE id = ?');
-const delIndex = db.prepare("DELETE FROM search_fts WHERE kind = 'concept' AND ref_id = ?");
+const delArticle = db.prepare('DELETE FROM articles WHERE id = ?');
+const delIndex = db.prepare('DELETE FROM search_fts WHERE kind = ? AND ref_id = ?');
 db.exec('BEGIN');
 try {
-  for (const d of doomed) { delIndex.run(d.id); delConcept.run(d.id); }
+  for (const d of doomed) {
+    /* versions, refs, comments and flags cascade from articles; edges,
+       examples, quiz questions and verifications cascade from concepts.
+       search_fts is a virtual table with no foreign keys, so it is on us. */
+    for (const a of d.arts) { delIndex.run('article', a.id); delArticle.run(a.id); }
+    delIndex.run('concept', d.id);
+    delConcept.run(d.id);
+  }
   db.exec('COMMIT');
 } catch (e) {
   db.exec('ROLLBACK');
@@ -88,5 +115,6 @@ try {
 }
 
 const left = db.prepare('SELECT COUNT(*) AS c FROM concepts WHERE name = ?').get(name).c;
-console.log(`\n  Deleted ${doomed.length}. ${left} concept${left === 1 ? '' : 's'} named ${JSON.stringify(name)} remain${left === 1 ? 's' : ''}.`);
+console.log(`\n  Deleted ${doomed.length} concept(s)${articleCount ? ` and ${articleCount} article(s)` : ''}.`);
+console.log(`  ${left} concept${left === 1 ? '' : 's'} named ${JSON.stringify(name)} remain${left === 1 ? 's' : ''}.`);
 db.close();
