@@ -12,13 +12,14 @@
      node --experimental-sqlite scripts/prune-concepts.js --name "ABCDE" --apply
 
    --keep <id> picks the survivor; without it the oldest row wins.
-   --db <path> overrides DATABASE_URL, for running outside the server's cwd.
-*/
-import { DatabaseSync } from 'node:sqlite';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+   --db <path> overrides DATABASE_URL.
 
-const here = path.dirname(fileURLToPath(import.meta.url));
+   The database is opened through server/db.js rather than by resolving the
+   path here, so it is always the same file the server itself uses — a second
+   copy of that resolution is a second chance to point at the wrong file.
+*/
+import path from 'node:path';
+
 const arg = (flag, fallback = null) => {
   const i = process.argv.indexOf(flag);
   return i > -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
@@ -30,11 +31,15 @@ if (!name) {
   process.exit(2);
 }
 const apply = process.argv.includes('--apply');
-const dbPath = arg('--db') ||
-  path.resolve(here, '..', (process.env.DATABASE_URL || 'file:./data/mathopedia.db').replace(/^file:/, ''));
 
-const db = new DatabaseSync(dbPath);
-console.log(`  database  ${dbPath}`);
+const override = arg('--db');
+if (override) process.env.DATABASE_URL = 'file:' + path.resolve(override);
+const { db, dbFile } = await import('../server/db.js');
+console.log(`  database  ${dbFile}`);
+if (!db.prepare('SELECT COUNT(*) AS c FROM concepts').get().c) {
+  console.error('  That database holds no concepts at all — DATABASE_URL is probably pointing somewhere else.');
+  process.exit(1);
+}
 
 const matches = db.prepare(
   'SELECT id, name, summary FROM concepts WHERE name = ? ORDER BY rowid').all(name);

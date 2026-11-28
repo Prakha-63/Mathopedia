@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const file = (process.env.DATABASE_URL || 'file:./auth.db').replace(/^file:/, '');
 
-export const db = new DatabaseSync(path.resolve(here, file));
+export const dbFile = path.resolve(here, file);
+export const db = new DatabaseSync(dbFile);
 db.exec('PRAGMA foreign_keys = ON');
 db.exec('PRAGMA journal_mode = WAL');      // concurrent reads while a write is in flight
 db.exec(fs.readFileSync(path.join(here, 'schema.sql'), 'utf8'));

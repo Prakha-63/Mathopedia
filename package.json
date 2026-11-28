@@ -9,7 +9,8 @@
     "start": "node --experimental-sqlite --no-warnings --env-file-if-exists=.env server/server.js",
     "migrate": "node --experimental-sqlite --no-warnings --env-file-if-exists=.env scripts/migrate.js",
     "check": "node --experimental-sqlite --no-warnings --env-file-if-exists=.env scripts/check.js",
-    "rotate-demo-passwords": "node --experimental-sqlite --no-warnings --env-file-if-exists=.env scripts/rotate-demo-passwords.js"
+    "rotate-demo-passwords": "node --experimental-sqlite --no-warnings --env-file-if-exists=.env scripts/rotate-demo-passwords.js",
+    "prune-concepts": "node --experimental-sqlite --no-warnings --env-file-if-exists=.env scripts/prune-concepts.js"
   },
   "engines": {
     "node": ">=22.9.0"
