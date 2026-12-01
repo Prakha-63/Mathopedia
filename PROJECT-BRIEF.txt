@@ -1,0 +1,406 @@
+===============================================================================
+MATHOPEDIA — PROJECT BRIEF
+A peer-reviewed encyclopedia of mathematics
+===============================================================================
+
+Document version : 1.0
+Status           : Submitted / complete
+Runs             : Locally, over plain HTTP on localhost. Not deployed.
+
+
+-------------------------------------------------------------------------------
+1. WHAT THIS PROJECT IS
+-------------------------------------------------------------------------------
+
+Mathopedia is a working encyclopedia of mathematics in which the *concept* is
+the central object and articles attach to concepts, rather than articles being
+the thing itself.
+
+That inversion is the point of the project. In a conventional wiki, "Inner
+Product Spaces" is a page. Here it is a node in a graph with a field, a
+difficulty, an abstraction level, prerequisite and related-to edges to other
+concepts, a verification record, worked examples and quiz questions — and an
+article is one artifact attached to it, written by a contributor, judged by a
+reviewer, and carrying its own append-only revision history.
+
+Everything a reader sees is backed by a real database and a real server. There
+is no mock data, no fixture layer, and no client-side pretence: the page holds
+no copy of the encyclopedia, and with the server stopped it shows an explicit
+"server unavailable" state rather than a stale shadow of itself.
+
+
+-------------------------------------------------------------------------------
+2. SCOPE AND CONTENT
+-------------------------------------------------------------------------------
+
+Figures below are produced by `npm run check`, which reads the live database.
+They are counts, not estimates.
+
+  Users                     14 seeded accounts across all roles
+  Concepts                 111
+  Edges                    167  prerequisite and related-to relationships
+  Articles                  22  — 10 reviewed (published), 12 under review
+  Revisions                 34  — 22 carrying content, 12 metadata-only
+                                 history entries imported from the seed
+  References                37  normalised citations, 5 shared by more
+                                 than one article
+  Worked examples           18
+  Quiz questions            17
+  Search index rows        133
+
+The seed content lives in `scripts/dump.json` and is imported by
+`scripts/migrate.js`, which is idempotent — running it twice changes nothing.
+
+
+-------------------------------------------------------------------------------
+3. ROLES AND THE EDITORIAL WORKFLOW
+-------------------------------------------------------------------------------
+
+Five roles, each enforced on the server:
+
+  visitor      Browse, search, bookmark, discuss, flag, cite, take quizzes.
+               Every new account starts here. The registration endpoint
+               accepts no role field at all.
+  pending      A scholar application has been filed and is awaiting a
+               decision. The account keeps full visitor rights meanwhile.
+  contributor  Writes articles and files revisions.
+  reviewer     Approves, returns for revision, or rejects submissions.
+  admin        Manages accounts and roles, reads the audit log, deletes
+               articles, sees platform statistics.
+
+The workflow:
+
+  Contributor writes  ->  status: under_review
+                           |
+  Reviewer decides    ->  approve  -> status: reviewed  (published; a
+                           |                             verification record
+                           |                             is written)
+                           |-- revise  -> status: needs_revision
+                           '-- reject  -> status: rejected
+
+A revision decision requires a written comment; approval does not. Every
+decision writes a comment row, updates the article's reviewer, records an
+audit entry, and sends the author a personal notification naming the
+reviewer and quoting the reason.
+
+Deliberately, a review decision does NOT create a revision. A decision is not
+a new version of the text, and recording it as one would inflate the version
+history with entries containing no content.
+
+Roles are never granted by the client. An administrator changes them through
+the Admin Console, which refuses to remove the last administrator, to change
+your own role, or to suspend your own account.
+
+
+-------------------------------------------------------------------------------
+4. ARCHITECTURE
+-------------------------------------------------------------------------------
+
+  public/mathopedia-v5.html        one page: markup, styles and view logic
+            |
+            |   same origin — no CORS, the session cookie is first-party
+            v
+  server/   Express 4 on Node 22
+            |-- server.js    app wiring, static serving, error handler
+            |-- db.js        SQLite handle and three query helpers
+            |-- schema.sql   every table, CREATE TABLE IF NOT EXISTS
+            |-- http.js      shared route error wrapper
+            |-- api.js       the bootstrap payload
+            |-- auth.js      register, verify, login, reset, sessions
+            |-- oauth.js     Google authorization-code flow
+            |-- mail.js      SMTP via nodemailer
+            |-- articles.js  create, revise, review, delete, references
+            |-- refs.js      citation normalisation and URL checks
+            |-- search.js    FTS5 query building, ranking, indexing
+            |-- admin.js     users, roles, audit, stats
+            |-- audit.js     append-only action log
+            '-- notify.js    per-user and per-role notifications
+            v
+  data/mathopedia.db               SQLite + FTS5
+
+About 1,400 lines of server code across those 13 modules, plus roughly 500
+more in the scripts; the single page is about 710 KB of HTML, CSS and
+JavaScript.
+
+Three decisions shape the whole thing:
+
+(a) ONE ORIGIN. The server serves both the page and the API, so the session
+    cookie is first-party, there is no CORS configuration anywhere, and no
+    token is ever stored where JavaScript can read it.
+
+(b) BOOTSTRAP INJECTION. The server reads the database once per page load and
+    injects it as `window.__BOOTSTRAP__` ahead of the application scripts. The
+    first render is already database-backed; there is no fetch race, no
+    loading skeleton, and no moment where the page shows one thing and the
+    database says another.
+
+(c) NO BUILD STEP. No bundler, no transpiler, no framework. `node:sqlite` is
+    used instead of better-sqlite3, so there is no native module to compile.
+    `npm install` pulls three runtime dependencies and nothing else.
+
+
+-------------------------------------------------------------------------------
+5. DATA MODEL
+-------------------------------------------------------------------------------
+
+Twenty tables plus one FTS5 virtual table. The ones that carry the design:
+
+  fields              the subject areas concepts belong to
+  concepts            the central object: name, field, kind, difficulty,
+                      abstraction, summary, dna
+  edges               prerequisite / related-to, both ends cascading
+  articles            one per submission, pointing at a concept and at its
+                      current version
+  article_versions    append-only; the revision history, with content
+  refs / article_refs normalised citations, so one reference can serve many
+                      articles
+  verifications       what a reviewer actually checked, per concept
+  users / sessions    accounts and opaque server-side session rows
+  tokens              verification and reset tokens, stored hashed
+  attempts            rate-limit buckets
+  comments / flags    discussion and reader reports
+  notifications       per-user and per-role
+  audit_log           append-only record of every consequential action
+  examples / quiz_questions
+  search_fts          FTS5 virtual table over articles and concepts
+
+Referential integrity is enforced with foreign keys, and `npm run check` runs
+`foreign_key_check` — fifteen probes in all, covering orphaned reference
+links,
+references cited by nothing, articles without a concept or without a current
+version, dangling edges, duplicate emails, split identities, and four checks
+that the search index matches the tables it was built from.
+
+
+-------------------------------------------------------------------------------
+6. SEARCH
+-------------------------------------------------------------------------------
+
+SQLite FTS5 with the porter unicode61 tokenizer, over a single index holding
+both articles and concepts. Ranking uses bm25 with per-column weights so that
+a hit in the title outranks a hit buried in the body, and tags are boosted
+above prose.
+
+Two details worth recording, because both were bugs that measurement caught:
+
+- bm25 takes one weight per column in table order. The index has five columns,
+  two of them UNINDEXED. Supplying three weights silently applied the two
+  largest to the UNINDEXED columns, so tags were never boosted at all.
+  Fixing it moved "Pythagorean Theorem" from 3.94 to 5.10 on its own name.
+
+- The result assembler fetched each hit's article and concept row
+  individually. A 20-result page therefore ran about 240 queries. Batching
+  them into one query per kind took the same page from 240 queries to 3, and
+  the query "function" from 8.1 ms to 4.2 ms.
+
+Search on the seeded database answers in roughly 2–9 ms once warm; the
+first query after a cold start costs more while the index pages load.
+
+
+-------------------------------------------------------------------------------
+7. AUTHENTICATION AND SECURITY
+-------------------------------------------------------------------------------
+
+What the code does today:
+
+- Passwords are hashed with bcrypt at cost 12, never logged, never compared
+  in the browser.
+- Sessions are opaque random tokens; only a hash of the token plus a server
+  secret is stored. The cookie is HttpOnly and SameSite=Lax. The user's
+  `active` flag is re-read on every request, so suspending an account ends
+  its live sessions immediately rather than at expiry.
+- The cookie's Secure flag follows the scheme in APP_URL, so it is off on
+  http://localhost and on over https without anyone having to remember a
+  separate setting.
+- Verification and reset tokens are stored hashed, are single-use, expire,
+  and are scoped by purpose — a verification token cannot be replayed as a
+  password reset.
+- Password reset never reveals whether an address is registered. Both cases
+  return the same 200, and a mail-delivery failure is caught so that it
+  cannot turn one case into a 500 and the other into a 200.
+- Rate limits apply to login, registration, resend and reset, per identifier.
+- Google sign-in uses the server-side authorization-code flow. The browser
+  never sees the client secret, the code is exchanged with Google directly,
+  the profile is read from Google's userinfo endpoint, and a random `state`
+  is held in an HttpOnly cookie and compared on return.
+- Reference URLs are restricted server-side to http and https, so a
+  `javascript:` or `data:` URL can never reach an href.
+- Every role check runs on the server. Every SQL statement is parameterised.
+- Errors are logged server-side; clients receive a generic message.
+
+What would still have to change before this faced the internet: a real
+SESSION_SECRET set rather than generated per boot, rate limiting per IP as
+well as per identifier, CSRF tokens for cookie-authenticated state changes, a
+review of the admin console's exposure of email addresses and IP addresses,
+and replacement of the demo accounts. None of that is done, and the project
+is not deployed.
+
+
+-------------------------------------------------------------------------------
+8. HTTP API
+-------------------------------------------------------------------------------
+
+All responses are JSON. Authentication is the session cookie.
+
+  Auth                 POST /api/register
+                       POST /api/verify-email        POST /api/verify-code
+                       POST /api/resend-verification
+                       POST /api/login               POST /api/logout
+                       GET  /api/me
+                       POST /api/forgot-password     POST /api/reset-password
+  Google               GET  /api/auth/google
+                       GET  /api/auth/google/callback
+  Articles             POST   /api/articles                      contributor+
+                       POST   /api/articles/:id/versions         contributor+
+                       POST   /api/articles/:id/review           reviewer+
+                       DELETE /api/articles/:id                  admin
+                       GET    /api/articles/:id/versions
+                       GET    /api/articles/:id/versions/:vid
+                       GET    /api/articles/:id/references
+  Search               GET  /api/search?q=
+  Notifications        GET  /api/notifications      POST /api/notifications/read
+  Admin                GET    /api/admin/users      GET  /api/admin/audit
+                       PATCH  /api/admin/users/:id/role
+                       PATCH  /api/admin/users/:id/active
+                       DELETE /api/admin/users/:id
+                       GET    /api/admin/stats      POST /api/admin/reindex
+  Config               GET  /api/config   — tells the page which capabilities
+                                            the server can honour, so no button
+                                            is rendered that cannot work
+
+Deleting an article cascades its revision history, reference links, comments
+and flags, and clears its search index row. Passing `?concept=1` also removes
+the concept, but only when no other article is attached to it — a concept
+other articles still use is never touched, whatever the query string says.
+
+
+-------------------------------------------------------------------------------
+9. THE INTERFACE
+-------------------------------------------------------------------------------
+
+One HTML file, no framework. It carries:
+
+- An explore view with featured articles and a field panel.
+- A concept map: a force-directed graph of concepts and their edges.
+- Visualisation tools driven by a hand-written recursive-descent expression
+  parser, compiled to nested closures. Deliberately not eval() or
+  new Function(): user input is never executed as JavaScript.
+- The article view: abstract, sections, rendered mathematics, references,
+  revision history with side-by-side comparison, discussion and flags.
+- A writing view for contributors, a review queue for reviewers, and an admin
+  console with analytics, users, applications, flags, reviewer management and
+  the audit log.
+- Light and dark themes, plus two visual skins (Screen and Journal).
+- A responsive layout that works down to phone width.
+
+Role-gated navigation (Write, Review Queue, Admin Console) is computed from
+the role the server reports and appended to the public navigation, so what the
+header offers always matches what the server will actually permit.
+
+
+-------------------------------------------------------------------------------
+10. RUNNING IT
+-------------------------------------------------------------------------------
+
+Requirements: Node.js 22.9 or newer, and nothing else. No database server, no
+build step, no bundler. Two Node built-ins are relied on — `node:sqlite`, and
+the `--env-file-if-exists` flag which arrived in 22.9.
+
+  git clone <repository>
+  cd mathopedia
+  npm install
+  npm run migrate        # import the seed content; idempotent
+  npm start              # http://localhost:3001
+
+That is the whole procedure. A `.env` file is optional: without one the server
+starts, warns about each capability that is not configured, and runs. Email
+and Google sign-in need credentials; everything else does not.
+
+  npm start                     run the server
+  npm run migrate               import seed content (safe to re-run)
+  npm run check                 database and search-index integrity
+  npm run rotate-demo-passwords mint new demo-account passwords
+  npm run prune-concepts        remove duplicate concepts (dry run by default)
+
+Demo accounts are listed on the sign-in page. Their passwords are generated by
+the migration, written to `data/demo-credentials.txt`, and git-ignored — no
+password for this project has ever been committed.
+
+
+-------------------------------------------------------------------------------
+11. REPOSITORY LAYOUT
+-------------------------------------------------------------------------------
+
+  mathopedia/
+  |-- public/
+  |   '-- mathopedia-v5.html      the entire frontend
+  |-- server/                     Express + SQLite, 13 modules + schema.sql
+  |-- scripts/
+  |   |-- migrate.js              seed import
+  |   |-- check.js                integrity checks
+  |   |-- prune-concepts.js       duplicate-concept removal
+  |   |-- rotate-demo-passwords.js
+  |   |-- regression.sh           API regression suite
+  |   |-- review-regression.sh    review-workflow regression suite
+  |   '-- dump.json               seed data
+  |-- data/                       the database (git-ignored)
+  |-- .env.example
+  |-- package.json
+  |-- README.md
+  '-- PROJECT-BRIEF.txt           this file
+
+Git-ignored and never committed: `.env`, the database and its WAL sidecars,
+`data/demo-credentials.txt`, backups, and logs.
+
+
+-------------------------------------------------------------------------------
+12. TESTING
+-------------------------------------------------------------------------------
+
+  npm run check              15 integrity probes over the live database
+  scripts/regression.sh      API-level regression across auth, articles,
+                             search and admin, asserting status codes
+  scripts/review-regression.sh
+                             the review workflow end to end, against isolated
+                             test records which it cleans up afterwards
+
+One note on the regression suite: it checks that forgot-password behaves
+identically for a known and an unknown address. With SMTP configured, the
+known-address half sends a real email, so it is behind the
+MATHOPEDIA_TEST_EMAIL environment variable and skipped by default.
+
+
+-------------------------------------------------------------------------------
+13. KNOWN LIMITATIONS
+-------------------------------------------------------------------------------
+
+Stated plainly, because a brief that only lists strengths is not a brief.
+
+- The project is local-only. It has never been hardened or load-tested, and
+  section 7 lists what would have to change first.
+- The frontend is one very large file, built up in layers. Several behaviours
+  are implemented as wrappers around earlier functions rather than as edits to
+  them, which works but is harder to follow than it should be.
+- The stylesheet contains duplicate selectors. An automated merge of them was
+  attempted, broke the page, and was reverted; it remains outstanding debt
+  rather than a silent problem.
+- Rate limiting is per identifier, not per IP.
+- Seeded accounts use addresses on the reserved `.invalid` domain, so mail to
+  them cannot be delivered by design.
+
+
+-------------------------------------------------------------------------------
+14. SUMMARY
+-------------------------------------------------------------------------------
+
+Mathopedia is a complete, database-backed encyclopedia with a real editorial
+workflow: concepts as first-class objects in a graph, articles attached to
+them, contributors writing, reviewers deciding with reasons that reach the
+author, administrators managing accounts and content, an append-only revision
+history and audit log, full-text search with tuned ranking, and authentication
+that holds no secret in the browser.
+
+It runs on Node and SQLite with three dependencies, no build step, and a
+single command to start.
+
+===============================================================================

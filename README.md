@@ -63,21 +63,25 @@ state.
 
 The npm scripts all pass `--env-file-if-exists=.env` rather than
 `--env-file=.env`. Node exits with `.env: not found` when `--env-file` names
-a file that is not there, and `.env` is git-ignored — so on a host that
-injects environment variables directly, the strict form crash-loops before
-the server can listen. The `if-exists` form reads `.env` during local
-development and carries on without it in production, so one command serves
-both.
+a file that is not there, and `.env` is git-ignored — so a fresh clone would
+refuse to start at all. The `if-exists` form reads `.env` when you have one
+and carries on without it when you do not.
 
 ## Installation
 
 ```bash
 npm install
-cp .env.example .env     # then edit, see below
+npm run migrate          # imports the seed content; idempotent
 npm start
 ```
 
 Open <http://localhost:3001>.
+
+That is the whole procedure — no `.env` is required. Without one the server
+starts, prints a warning for each capability it cannot offer, and runs: the
+encyclopedia, search, accounts, the editorial workflow and the admin console
+all work. Email and Google sign-in are the only things that need credentials;
+copy `.env.example` to `.env` and fill it in if you want them.
 
 ## Environment variables
 
@@ -88,12 +92,12 @@ template.
 |---|---|---|
 | `PORT` | no | Defaults to 3001 |
 | `APP_URL` | no | Base URL used in emails and the OAuth callback |
-| `DATABASE_URL` | no | Defaults to `file:../data/mathopedia.db` |
+| `DATABASE_URL` | no | Defaults to `file:../data/mathopedia.db`, resolved relative to `server/` |
 | `SESSION_SECRET` | **yes** | Mixed into session token hashes. If unset a random one is generated per boot, so every restart signs everyone out |
 | `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASSWORD` | for email | Verification and password-reset messages |
 | `SMTP_FROM` | no | Defaults to `SMTP_USER` |
 | `GOOGLE_CLIENT_ID` `GOOGLE_CLIENT_SECRET` | for Google | Google sign-in; the button is hidden when unset |
-| `COOKIE_SECURE` | no | Overrides the cookie `Secure` flag. Unset, it follows `APP_URL`: on over `https:`, off otherwise — so a hosted deployment usually needs no such variable |
+| `COOKIE_SECURE` | no | Overrides the cookie `Secure` flag. Unset, it follows `APP_URL`: on over `https:`, off otherwise, which is what you want on localhost |
 
 The server prints a warning at startup for each capability that is not
 configured, and `/api/config` tells the page which controls to show — it never
@@ -104,7 +108,8 @@ renders a button the server cannot honour.
 `data/mathopedia.db` is committed to nobody: it is git-ignored, and the schema
 is applied automatically at startup from `server/schema.sql`, which is written
 with `CREATE TABLE IF NOT EXISTS` throughout. Starting the server against an
-empty directory gives you an empty but valid database.
+empty directory gives you an empty but valid database at
+`data/mathopedia.db`.
 
 To load the seed content:
 
@@ -162,9 +167,11 @@ reset.
 ## Running locally
 
 ```bash
-npm start       # http://localhost:3001
-npm run check   # database and index integrity
-npm run migrate # import seed data (idempotent)
+npm start                      # http://localhost:3001
+npm run migrate                # import seed data (idempotent)
+npm run check                  # database and index integrity
+npm run rotate-demo-passwords  # mint new demo-account passwords
+npm run prune-concepts         # remove duplicate concepts (dry run by default)
 ```
 
 The server serves the page and the API from one origin, so the session cookie
@@ -191,17 +198,22 @@ or to suspend your own account.
 mathopedia/
 ├── public/
 │   └── mathopedia-v5.html     the entire frontend
-├── server/                    Express + SQLite (12 modules, ~1.5k lines)
+├── server/                    Express + SQLite (13 modules, ~1.4k lines)
 │   ├── server.js  db.js  schema.sql  http.js  api.js
-│   ├── auth.js  oauth.js  mail.js  audit.js
+│   ├── auth.js  oauth.js  mail.js  audit.js  notify.js
 │   └── articles.js  refs.js  search.js  admin.js
 ├── scripts/
-│   ├── migrate.js             one-off seed import
+│   ├── migrate.js             seed import (idempotent)
 │   ├── check.js               integrity checks
+│   ├── prune-concepts.js      remove duplicate concepts
+│   ├── rotate-demo-passwords.js
+│   ├── regression.sh          API regression suite
+│   ├── review-regression.sh   review-workflow regression suite
 │   └── dump.json              seed data
 ├── data/                      the database (git-ignored)
 ├── .env.example
 ├── package.json
+├── PROJECT-BRIEF.txt          a full written brief of the project
 └── README.md
 ```
 

@@ -4,7 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const file = (process.env.DATABASE_URL || 'file:./auth.db').replace(/^file:/, '');
+/* Relative paths resolve against this directory, so the default is the same
+   data/mathopedia.db the README documents — a clone with no .env lands where
+   the instructions say it will. */
+const file = (process.env.DATABASE_URL || 'file:../data/mathopedia.db').replace(/^file:/, '');
 
 export const dbFile = path.resolve(here, file);
 export const db = new DatabaseSync(dbFile);
